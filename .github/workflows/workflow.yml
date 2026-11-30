@@ -92,7 +92,9 @@ jobs:
             go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${VERSION}_linux_amd64" ./cmd/client
 
           # The GUI ships for Windows only: standalone exe plus NSIS installer.
-          go tool mygo build -platform windows/amd64 -o "$DIST/.gui" ./cmd/client-gui
+          # mygo resolves a relative -o against the app directory (cmd/client-gui),
+          # not the workflow cwd, so give it an absolute path.
+          go tool mygo build -platform windows/amd64 -o "$(pwd)/$DIST/.gui" ./cmd/client-gui
           cp "$DIST/.gui/windows-amd64/GoTunnel.exe" "$DIST/gotunnel-client-gui_${VERSION}_windows_amd64.exe"
           cp "$DIST/.gui/windows-amd64/gotunnel-setup-${APP_VERSION}-amd64.exe" "$DIST/gotunnel-setup_${VERSION}_windows_amd64.exe"
           rm -rf "$DIST/.gui"
