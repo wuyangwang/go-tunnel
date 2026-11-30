@@ -30,8 +30,15 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Test
         run: go test ./... -count=1
+      - name: Install NSIS (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
       - name: Build
-        run: go build ./...
+        shell: bash
+        run: |
+          go build ./cmd/server ./cmd/client
+          go tool mygo build -platform windows/amd64 -o "${RUNNER_TEMP}/gotunnel-gui" ./cmd/client-gui
 
   test-race:
     name: test (race)
@@ -60,6 +67,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
       - name: Test
         run: go test ./... -count=1
 
@@ -69,6 +79,7 @@ jobs:
           set -euo pipefail
           VERSION="v0.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          APP_VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' cmd/client-gui/mygo.json)
           DIST=dist
           mkdir -p "$DIST"
 
@@ -78,9 +89,15 @@ jobs:
             set -- $target
             goos=$1; goarch=$2; ext=${3:-}
             CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch \
-              go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-server_${goos}_${goarch}${ext}" ./cmd/server
+              go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-server_${VERSION}_${goos}_${goarch}${ext}" ./cmd/server
             CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch \
-              go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${goos}_${goarch}${ext}" ./cmd/client
+              go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${VERSION}_${goos}_${goarch}${ext}" ./cmd/client
+            if [ "$goos" = "windows" ]; then
+              go tool mygo build -platform windows/amd64 -o "$DIST/.gui" ./cmd/client-gui
+              cp "$DIST/.gui/windows-amd64/GoTunnel.exe" "$DIST/gotunnel-client-gui_${VERSION}_${goos}_${goarch}${ext}"
+              cp "$DIST/.gui/windows-amd64/gotunnel-setup-${APP_VERSION}-amd64.exe" "$DIST/gotunnel-setup_${VERSION}_windows_amd64.exe"
+              rm -rf "$DIST/.gui"
+            fi
           done
 
           (cd "$DIST" && sha256sum gotunnel-* > SHA256SUMS)

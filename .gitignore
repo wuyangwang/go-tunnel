@@ -15,5 +15,8 @@ ca-key.pem
 
 # built artifacts
 /bin/
+/out/
+/.mygo/
+.mygo/
 *.test
 *.out

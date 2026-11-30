@@ -3,7 +3,8 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"gotunnel/internal/client"
+	"gotunnel/internal/clientcfg"
 	"gotunnel/internal/daemon"
 	"gotunnel/internal/protocol"
 	"gotunnel/internal/tlsutil"
@@ -41,20 +43,12 @@ func certFlagsSet() bool {
 	return set
 }
 
-func embeddedClientCertsPresent() bool {
-	_, _, _, ok := tlsutil.EmbeddedClientCerts()
-	return ok
-}
-
-func clientCertsPresent() bool {
-	return fileExists(certDir+"/"+tlsutil.ClientCertFile) &&
-		fileExists(certDir+"/"+tlsutil.ClientKeyFile) &&
-		fileExists(certDir+"/"+tlsutil.CAFile)
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+func randomName() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return "client-cli"
+	}
+	return "client-" + hex.EncodeToString(b)
 }
 
 func main() {
@@ -89,30 +83,20 @@ func main() {
 		localAddr = fmt.Sprintf("127.0.0.1:%d", *port)
 	}
 
-	var tlsConfig *tls.Config
-	var err error
-	switch {
-	case certFlagsSet():
-		// Explicit certificate files take precedence.
-		tlsConfig, err = tlsutil.LoadClientConfig(*cert, *key, *ca, *serverName)
-	case embeddedClientCertsPresent():
-		// Self-contained binary built with embedded certificates.
-		certPEM, keyPEM, caPEM, _ := tlsutil.EmbeddedClientCerts()
-		tlsConfig, err = tlsutil.ClientConfigFromPEM(certPEM, keyPEM, caPEM, *serverName)
-		log.Info("using build-time embedded TLS certificates")
-	case clientCertsPresent():
-		// Previously provisioned certs/ on disk; use them (plus optional token).
-		tlsConfig, err = tlsutil.LoadClientConfig(*cert, *key, *ca, *serverName)
-	case *token != "":
-		// No certificate files anywhere; derive mutual TLS from the token.
-		tlsConfig, err = tlsutil.TokenClientConfig(*token, *serverName)
-		log.Info("using token-derived TLS (no certificate files)")
-	default:
-		tlsConfig, err = tlsutil.LoadClientConfig(*cert, *key, *ca, *serverName)
-	}
+	tlsConfig, source, err := clientcfg.LoadTLSConfig(clientcfg.Options{
+		Cert:          *cert,
+		Key:           *key,
+		CA:            *ca,
+		ServerName:    *serverName,
+		Token:         *token,
+		ExplicitCerts: certFlagsSet(),
+	})
 	if err != nil {
 		log.Error("load TLS config", "err", err)
 		os.Exit(1)
+	}
+	if source != "certificate files" {
+		log.Info("using TLS config", "source", source)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -123,6 +107,7 @@ func main() {
 		LocalAddr:      localAddr,
 		TLSConfig:      tlsConfig,
 		Token:          *token,
+		Name:           randomName(),
 		ReconnectDelay: *reconnectDelay,
 		DialTimeout:    *dialTimeout,
 		Logger:         log,

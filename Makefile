@@ -1,16 +1,22 @@
 # GoTunnel build targets. Requires Go.
 MODULE   := gotunnel
 BIN_DIR  := bin
+GUI_DIR  := out
 EMBED    := internal/tlsutil/embedded
 
-.PHONY: all build test vet fmt clean selfcontained
+.PHONY: all build gui test vet fmt clean selfcontained
 
-all: build
+all: build gui
 
 # Normal binaries (TLS certs provided at runtime or auto-generated).
 build:
 	go build -o $(BIN_DIR)/gotunnel-server ./cmd/server
 	go build -o $(BIN_DIR)/gotunnel-client ./cmd/client
+
+# Windows GUI app + NSIS installer, built with mygo (needs NSIS installed;
+# on Windows mygo downloads it automatically).
+gui:
+	go tool mygo build -platform windows/amd64 -o $(GUI_DIR) ./cmd/client-gui
 
 test:
 	go test ./... -count=1

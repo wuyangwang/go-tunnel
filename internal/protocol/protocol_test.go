@@ -35,6 +35,41 @@ func TestAuthNoToken(t *testing.T) {
 	}
 }
 
+func TestAuthRoundTripWithName(t *testing.T) {
+	var buf bytes.Buffer
+	in := AuthRequest{Version: Version, Token: "secret", Name: "客厅-PC_1"}
+	if err := WriteAuth(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ReadAuth(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != in {
+		t.Fatalf("got %+v, want %+v", out, in)
+	}
+	if strings.Contains(buf.String(), "客厅") {
+		t.Fatal("name must be encoded on the wire")
+	}
+}
+
+func TestAuthRejectsInvalidName(t *testing.T) {
+	for _, name := range []string{"has space", strings.Repeat("x", MaxNameRunes+1), "bad\nname"} {
+		var buf bytes.Buffer
+		if err := WriteAuth(&buf, AuthRequest{Version: 1, Name: name}); err == nil {
+			t.Fatalf("expected error for name %q", name)
+		}
+	}
+}
+
+func TestReadAuthRejectsBadName(t *testing.T) {
+	for _, line := range []string{"GOTUNNEL/1 token !!!", "GOTUNNEL/1 token a b c"} {
+		if _, err := ReadAuth(strings.NewReader(line + "\n")); err == nil {
+			t.Fatalf("expected error for %q", line)
+		}
+	}
+}
+
 func TestWriteAuthRejectsWhitespaceToken(t *testing.T) {
 	var buf bytes.Buffer
 	if err := WriteAuth(&buf, AuthRequest{Version: 1, Token: "a b"}); err == nil {

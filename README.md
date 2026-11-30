@@ -4,7 +4,7 @@
 用于手机抓包；**不启动 client / Charles 时手机也能正常上网**（自动降级直连）。
 
 ```text
-手机 → VPS:4567 → (隧道 → PC Charles) 或 (直连上网)
+手机 → VPS:4567 → (按来源 IP 授权的客户端 → 本机 Charles) 或 (直连上网)
 ```
 
 ## 使用
@@ -16,16 +16,30 @@
 ```
 
 默认监听 `0.0.0.0:4567`。`-token` 只用于 client 认证；没证书也没关系，证书从 token 在内存派生。
-如需抓包，再在 PC 启动 client（下面第 2 步）。只用手机上网时不启动 client 即可。
+最多同时接受 **20 个 client**（`-max-streams` 限制每个 client 的并发连接数）。
 
-### 2. PC 启动 client（需要抓包时）
+### 2. PC 启动 client
+
+**方式 A：GUI（推荐，Windows）**
+
+运行 `gotunnel-client-gui_windows_amd64.exe`。窗口里填服务器 IP/端口、Charles 代理端口、Token，
+点中间的大圆按钮连接；连接后按钮显示 `MM:SS` 计时，再点断开。
+
+- 服务器 IP 默认空（必填）、服务器端口默认 4567、Charles 代理端口默认 8890；Token 必须填写，配置保存在 `~/.gotunnel/client-gui.json`。
+- 客户端名称随机生成、不可编辑，用于区分多路 client。
+- 手机请求会进入窗口里的「App 列表」，点「同意」才把该手机的流量接到这台 PC；
+  「释放」可断开某台手机。多个手机可以同时接入。
+- 点窗口 X 只隐藏到托盘（连接继续），托盘菜单「退出」才真正断开并退出。
+- Charles 代理端口不通时会出现「启动 Charles」按钮，点击会探测常见安装路径并启动 Charles。
+
+**方式 B：命令行**
 
 ```powershell
 gotunnel-client.exe -server VPS公网IP:4567 -token my-secret
 ```
 
 默认转发到本机 Charles `127.0.0.1:8890`（端口不同加 `-port 8888`）。
-手机和 PC 不在同一局域网也能用。
+CLI client 也是一路 client，但它会自动同意待批准的手机请求，行为与以前一致。
 
 ### 3. 手机
 
@@ -35,6 +49,17 @@ Wi-Fi 代理：主机名填 **VPS 公网 IP**，端口填 **4567**。不需要�
 
 抓 HTTPS 还需：Charles 开启 SSL Proxying（`*:443`）、手机安装并信任 Charles 根证书
 （`chls.pro/ssl`）、App 允许代理解密。
+
+## 多 client 与授权
+
+- 多个 client 可以同时连接，各自有随机名称；同名 client 会被拒绝，先到者保留。
+- 手机按**来源 IP** 分组：GUI client 需要在 App 列表里点「同意」；CLI client 自动同意。
+  同意后该 IP 的所有当前和未来请求都走这个 client，不需要逐条批准。
+- 同一 IP 最多排队 20 条连接，最多记录 100 个 IP；空闲超过 10 分钟的记录会被清除。
+- 没有任何 client 在线时走 fail-open 直连（手机仍能上网，但抓不到包）。
+- 明文 HTTP 请求会被注入 `X-Gotunnel-App: <手机IP>`，方便在 Charles 里区分不同手机。
+  HTTPS CONNECT 隧道内的加密请求无法注入该头。
+- NAT 后多台手机共用同一公网 IP 会被视为同一台设备并绑定到同一个 client。
 
 ## 后台运行（server / client 都支持）
 
@@ -50,14 +75,16 @@ gotunnel-client.exe stop
 ```
 
 PID / 日志在 `~/.gotunnel/gotunnel-{server,client}.{pid,log}`。
+GUI 的 PID 不走 daemon，直接运行 exe。
 
 ## 流量走向
 
 | 情况 | 走向 | 能否抓包 |
 |---|---|---|
-| client + Charles 都开 | VPS → 隧道 → Charles | 能 |
+| 已批准的 client + Charles 都开 | VPS → 隧道 → Charles | 能 |
 | client 开、Charles 没开 | client 直连目标（PC 出口） | 不能 |
 | client 没开 | server 直连目标（VPS 出口） | 不能 |
+| 有 client 在线但无人同意 | 请求排队，直到有人点「同意」 | 同意后能 |
 
 降级支持 HTTP 和 HTTPS CONNECT，手机始终能上网，只是那条流量抓不到包。
 
@@ -69,11 +96,17 @@ PID / 日志在 `~/.gotunnel/gotunnel-{server,client}.{pid,log}`。
 ```bash
 go build ./cmd/server
 go build ./cmd/client
+go tool mygo build -platform windows/amd64 -o out ./cmd/client-gui
 go test ./...
 ```
+
+GUI 用 `mygo build` 打包（配置在 `cmd/client-gui/mygo.json`，图标在
+`cmd/client-gui/resources/icon.png`，可用 `go run ./scripts/genicon` 重新生成）。
+产出在 `out/windows-amd64/`：应用 exe 与 NSIS 安装包。Linux 上构建 Windows 安装包需要先装
+`nsis`（Windows 上 mygo 会自动下载 NSIS）。
 
 ## CI / Release
 
 push 到 `master` 自动跑 CI（vet / gofmt / test / race），通过后自动发布一个 Release，
-包含 4 个独立二进制（linux-amd64、windows-amd64 各 server/client）和 `SHA256SUMS`，
-无压缩包，不内嵌密钥。
+包含带版本号的独立二进制（server/client 的 linux-amd64 + windows-amd64、Windows GUI client）
+和 GUI 的 NSIS 安装包，以及 `SHA256SUMS`；不内嵌密钥。

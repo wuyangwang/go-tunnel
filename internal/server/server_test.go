@@ -3,12 +3,14 @@ package server_test
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -160,8 +162,11 @@ func roundTrip(serverAddr string, payload []byte) error {
 	if _, err := io.ReadFull(conn, got); err != nil {
 		return err
 	}
-	if string(got) != string(payload) {
-		return fmt.Errorf("got %q want %q", got, payload)
+	// Plain HTTP requests get an X-Gotunnel-App header injected by the
+	// server, so compare the payload prefix rather than the whole echo.
+	want := strings.TrimSuffix(string(payload), "\r\n\r\n")
+	if !strings.Contains(string(got), want) {
+		return fmt.Errorf("got %q want %q", got, want)
 	}
 	return nil
 }
@@ -392,5 +397,217 @@ func TestTokenRequired(t *testing.T) {
 	var authErr *client.AuthError
 	if !errors.As(err, &authErr) {
 		t.Fatalf("expected AuthError, got %v", err)
+	}
+}
+
+func testTLS(t *testing.T) (*tls.Config, *tls.Config) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := tlsutil.Generate(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cTLS, err := tlsutil.LoadClientConfig(dir+"/client.pem", dir+"/client-key.pem", dir+"/ca.pem", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sTLS, cTLS
+}
+
+func waitForNames(t *testing.T, srv *server.Server, names ...string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got := append([]string(nil), srv.ClientNames()...)
+		want := append([]string(nil), names...)
+		sort.Strings(got)
+		sort.Strings(want)
+		if len(got) == len(want) {
+			match := true
+			for i, name := range want {
+				if got[i] != name {
+					match = false
+					break
+				}
+			}
+			if match {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("client names = %v, want %v", srv.ClientNames(), names)
+}
+
+func TestMultipleClientsCoexist(t *testing.T) {
+	sTLS, cTLS := testTLS(t)
+	echo := startEcho(t)
+	defer echo.Close()
+
+	srv := server.New(server.Options{ListenAddr: "127.0.0.1:0", TLSConfig: sTLS, Logger: discardLogger()})
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+
+	ctxA, stopA := context.WithCancel(ctx)
+	go func() {
+		_ = client.Run(ctxA, client.Options{
+			ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+			TLSConfig: cTLS, Name: "pc-a", Logger: discardLogger(),
+		})
+	}()
+	go func() {
+		_ = client.Run(ctx, client.Options{
+			ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+			TLSConfig: cTLS, Name: "pc-b", Logger: discardLogger(),
+		})
+	}()
+	waitForNames(t, srv, "pc-a", "pc-b")
+
+	// Disconnecting one client must not remove the other.
+	stopA()
+	waitForNames(t, srv, "pc-b")
+}
+
+func TestDuplicateClientNameRejected(t *testing.T) {
+	sTLS, cTLS := testTLS(t)
+	echo := startEcho(t)
+	defer echo.Close()
+
+	srv := server.New(server.Options{ListenAddr: "127.0.0.1:0", TLSConfig: sTLS, Logger: discardLogger()})
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+
+	firstCtx, stopFirst := context.WithCancel(ctx)
+	defer stopFirst()
+	go func() {
+		_ = client.Run(firstCtx, client.Options{
+			ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+			TLSConfig: cTLS, Name: "same", Logger: discardLogger(),
+		})
+	}()
+	waitForNames(t, srv, "same")
+
+	err := client.Run(ctx, client.Options{
+		ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+		TLSConfig: cTLS, Name: "same", Logger: discardLogger(),
+	})
+	var authErr *client.AuthError
+	if !errors.As(err, &authErr) || !strings.Contains(err.Error(), "already in use") {
+		t.Fatalf("expected duplicate-name rejection, got %v", err)
+	}
+	waitForNames(t, srv, "same")
+}
+
+func TestMaxClientsLimit(t *testing.T) {
+	sTLS, cTLS := testTLS(t)
+	echo := startEcho(t)
+	defer echo.Close()
+
+	srv := server.New(server.Options{
+		ListenAddr: "127.0.0.1:0", TLSConfig: sTLS, MaxClients: 1, Logger: discardLogger(),
+	})
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+
+	firstCtx, stopFirst := context.WithCancel(ctx)
+	defer stopFirst()
+	go func() {
+		_ = client.Run(firstCtx, client.Options{
+			ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+			TLSConfig: cTLS, Name: "first", Logger: discardLogger(),
+		})
+	}()
+	waitForNames(t, srv, "first")
+
+	err := client.Run(ctx, client.Options{
+		ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+		TLSConfig: cTLS, Name: "second", Logger: discardLogger(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "too many clients") {
+		t.Fatalf("expected max-clients rejection, got %v", err)
+	}
+}
+
+func TestManualApprovalAndAppHeader(t *testing.T) {
+	sTLS, cTLS := testTLS(t)
+	echo := startEcho(t)
+	defer echo.Close()
+
+	srv := server.New(server.Options{ListenAddr: "127.0.0.1:0", TLSConfig: sTLS, Logger: discardLogger()})
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+
+	commands := make(chan client.Command, 4)
+	go func() {
+		_ = client.Run(ctx, client.Options{
+			ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+			TLSConfig: cTLS, Name: "manual-pc", ManualApprove: true,
+			Commands: commands, Logger: discardLogger(),
+		})
+	}()
+	waitForNames(t, srv, "manual-pc")
+
+	conn, err := net.Dial("tcp", srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	req := "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without approval the request stays queued: no response arrives.
+	_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	one := make([]byte, 1)
+	if n, err := conn.Read(one); n != 0 || err == nil {
+		t.Fatalf("expected pending request, got n=%d err=%v", n, err)
+	}
+
+	commands <- client.Command{Kind: client.CommandApprove, ID: "127.0.0.1"}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	r := bufio.NewReader(conn)
+	found := false
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(line, "X-Gotunnel-App:") {
+			found = true
+		}
+		if line == "\r\n" || line == "\n" {
+			break
+		}
+	}
+	if !found {
+		t.Fatal("X-Gotunnel-App header was not injected")
+	}
+	apps := srv.AppSnapshot()
+	if len(apps) != 1 || apps[0].BoundTo != "manual-pc" {
+		t.Fatalf("unexpected app state: %+v", apps)
 	}
 }

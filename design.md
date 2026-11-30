@@ -103,17 +103,27 @@ Charles Proxy
 主要职责：
 
 - 主动连接 VPS。
-- 建立 yamux 会话。
+- 建立 yamux 会话，**并开一条常驻控制流**接收 server 推送的手机列表。
 - 接收 Server 分配的数据流。
 - 为每个数据流连接本地 Charles。
 - 双向转发 TCP 数据。
 - 断线自动重连。
 
-不需要 GUI，直接运行命令行程序即可。
+提供两种形态：CLI 客户端自动同意待批准的手机请求；GUI 客户端（MyGo Native UI）
+显示 App 列表，由用户点「同意 / 释放」决定哪台手机接入，并支持隐藏到托盘、查看日志。
 
-## 7. 命令行参数
+### 6.3 手机授权模型
 
-不使用配置文件，只提供必要的命令行参数。
+- Server 按 TCP 来源 IP 分组手机连接；每个 IP 是一个「App」。
+- 在线 client 从控制流收到完整列表；第一个同意某 IP 的 client 获得该 IP 的所有流量。
+- CLI client 默认自动同意；GUI client 需要用户点击。
+- 同名 client 不允许重复注册；server 最多接受 20 个 client。
+- 明文 HTTP 请求注入 `X-Gotunnel-App: <IP>`，供 Charles 区分手机；HTTPS 隧道内无法注入。
+
+## 7. 配置与参数
+
+server / CLI client 只提供必要的命令行参数；GUI client 用 `~/.gotunnel/client-gui.json`
+保存服务器地址、端口、Token 和随机名称。
 
 ### Server
 
@@ -158,8 +168,12 @@ gotunnel/
 ├── cmd/
 │   ├── server/
 │   │   └── main.go
-│   └── client/
-│       └── main.go
+│   ├── client/
+│   │   └── main.go
+│   └── client-gui/
+│       ├── main.go
+│       ├── mygo.json
+│       └── resources/icon.png
 │
 ├── internal/
 │   ├── protocol/
@@ -194,10 +208,13 @@ gotunnel/
 5. HTTP 和 HTTPS CONNECT 请求正常工作。
 6. 支持断线重连。
 
+第二阶段已实现：
+
+- GUI client（MyGo Native UI，含托盘与日志面板）。
+- 多 client 注册与按来源 IP 的手机授权列表。
+
 暂不实现：
 
-- GUI。
-- 多设备管理。
 - 用户管理系统。
 - 文件传输。
 - 虚拟局域网。

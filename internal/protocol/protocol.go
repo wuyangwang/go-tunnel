@@ -5,11 +5,14 @@ package protocol
 
 import (
 	"bufio"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -40,17 +43,50 @@ const (
 type AuthRequest struct {
 	Version int
 	Token   string
+	// Name is an optional client label. It is encoded as URL-safe base64
+	// in the third field of the auth line and is not used for authorization.
+	Name string
+}
+
+// MaxNameRunes bounds the length of a client name.
+const MaxNameRunes = 64
+
+// ValidateName checks that a client name is safe to use in logs and URLs.
+// Letters (including Chinese), digits, '-' and '_' are allowed; control
+// characters and separators are not.
+func ValidateName(name string) error {
+	n := utf8.RuneCountInString(name)
+	if n == 0 || n > MaxNameRunes {
+		return fmt.Errorf("protocol: name must be 1-%d characters", MaxNameRunes)
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		case unicode.IsLetter(r):
+		default:
+			return fmt.Errorf("protocol: name contains an invalid character %q", r)
+		}
+	}
+	return nil
 }
 
 // WriteAuth sends an auth request as a single line:
-// "GOTUNNEL/<version>[ <token>]\n".
+// "GOTUNNEL/<version>[ <token>[ <base64url(name)>]]\n".
 func WriteAuth(w io.Writer, req AuthRequest) error {
 	if strings.ContainsAny(req.Token, " \t\r\n") {
 		return errors.New("protocol: token must not contain whitespace")
 	}
 	line := fmt.Sprintf("%s/%d", authPrefix, req.Version)
-	if req.Token != "" {
+	// Keep the token slot even when empty so a following name is not
+	// mistaken for the token.
+	if req.Token != "" || req.Name != "" {
 		line += " " + req.Token
+	}
+	if req.Name != "" {
+		if err := ValidateName(req.Name); err != nil {
+			return err
+		}
+		line += " " + base64.RawURLEncoding.EncodeToString([]byte(req.Name))
 	}
 	_, err := io.WriteString(w, line+"\n")
 	return err
@@ -64,10 +100,20 @@ func ReadAuth(r io.Reader) (AuthRequest, error) {
 		return AuthRequest{}, err
 	}
 	var req AuthRequest
-	fields := strings.SplitN(line, " ", 2)
+	fields := strings.SplitN(line, " ", 3)
 	head := fields[0]
-	if len(fields) == 2 {
+	if len(fields) >= 2 {
 		req.Token = fields[1]
+	}
+	if len(fields) == 3 {
+		raw, err := base64.RawURLEncoding.DecodeString(fields[2])
+		if err != nil {
+			return AuthRequest{}, fmt.Errorf("protocol: invalid name encoding: %w", err)
+		}
+		req.Name = string(raw)
+		if err := ValidateName(req.Name); err != nil {
+			return AuthRequest{}, err
+		}
 	}
 	prefix, version, ok := strings.Cut(head, "/")
 	if !ok || prefix != authPrefix {

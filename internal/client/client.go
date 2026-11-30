@@ -1,21 +1,21 @@
 // Package client implements the GoTunnel client (PC side).
 //
-// The client dials out to the VPS (it never listens on any port), sets up
-// mutual TLS + auth, then a yamux session. For each stream it prefers the
-// local Charles proxy (127.0.0.1:8890) so traffic can be captured. If the
-// local proxy cannot be reached, it falls back to acting as a minimal
-// HTTP proxy itself and dials the requested target directly, so the
-// phone keeps working even when Charles is not running (that traffic is
-// not captured and egresses from the PC).
+// The client dials out to the VPS, sets up mutual TLS + auth, then a
+// yamux session. It opens a control stream to receive the list of phone
+// connections waiting for approval and forwards approved streams to the
+// local Charles proxy (or directly when Charles is unavailable).
 package client
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -28,22 +28,83 @@ import (
 
 const dialFailedMsg = "local proxy dial failed"
 
+// State is the connection state reported through Options.OnState.
+type State int
+
+const (
+	StateDisconnected State = iota
+	StateConnecting
+	StateConnected
+	StateAuthError
+)
+
+func (s State) String() string {
+	switch s {
+	case StateConnecting:
+		return "connecting"
+	case StateConnected:
+		return "connected"
+	case StateAuthError:
+		return "auth-error"
+	default:
+		return "disconnected"
+	}
+}
+
+// AppInfo describes one phone IP known to the server.
+type AppInfo struct {
+	IP      string
+	Pending int
+	Waiting int // seconds
+	BoundTo string
+}
+
+// Command is sent by the GUI to approve or release a phone IP.
+type Command struct {
+	Kind string // CommandApprove or CommandRelease
+	ID   string // phone IP
+}
+
+const (
+	CommandApprove = "approve"
+	CommandRelease = "release"
+)
+
 // Options configures the client.
 type Options struct {
-	// ServerAddr is the VPS address, e.g. "1.2.3.4:4567".
 	ServerAddr string
-	// LocalAddr is the local proxy to forward to, e.g. "127.0.0.1:8890".
-	LocalAddr string
-	// TLSConfig is a mutual-TLS client config (see internal/tlsutil).
-	TLSConfig *tls.Config
-	// Token, if set, must match the server's token.
-	Token string
+	LocalAddr  string
+	TLSConfig  *tls.Config
+	Token      string
+	// Name labels this client in the server's app list and logs.
+	Name string
 	// ReconnectDelay between reconnect attempts. Default 1s.
 	ReconnectDelay time.Duration
 	// DialTimeout for dialing server, local proxy and direct targets. Default 5s.
 	DialTimeout time.Duration
+	// ManualApprove disables automatic approval of pending apps. The GUI
+	// sets this and sends Commands from its app list. CLI clients leave
+	// it false and approve pending apps automatically.
+	ManualApprove bool
+	// Commands receives approve/release actions from the UI.
+	Commands <-chan Command
+	// OnState reports connection transitions. May be nil.
+	OnState func(State)
+	// OnApps reports the server's app list. May be nil.
+	OnApps func([]AppInfo)
 	// Logger; nil uses slog.Default().
 	Logger *slog.Logger
+}
+
+type controlWriter struct {
+	w  io.Writer
+	mu sync.Mutex
+}
+
+func (c *controlWriter) write(msg protocol.ControlMessage) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return protocol.WriteControl(c.w, msg)
 }
 
 // Run connects and reconnects until ctx is cancelled.
@@ -54,6 +115,11 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.DialTimeout <= 0 {
 		opts.DialTimeout = 5 * time.Second
 	}
+	if opts.Name != "" {
+		if err := protocol.ValidateName(opts.Name); err != nil {
+			return err
+		}
+	}
 	log := opts.Logger
 	if log == nil {
 		log = slog.Default()
@@ -61,15 +127,18 @@ func Run(ctx context.Context, opts Options) error {
 	warns := logutil.New(30 * time.Second)
 
 	for {
+		setState(opts, StateConnecting)
 		err := runOnce(ctx, opts, log, warns)
 		if ctx.Err() != nil {
+			setState(opts, StateDisconnected)
 			return nil
 		}
 		var authErr *AuthError
 		if errors.As(err, &authErr) {
-			// Retrying with the same credentials would always fail.
+			setState(opts, StateAuthError)
 			return err
 		}
+		setState(opts, StateDisconnected)
 		if err != nil {
 			log.Warn("connection lost, reconnecting", "err", err, "delay", opts.ReconnectDelay)
 		}
@@ -78,6 +147,12 @@ func Run(ctx context.Context, opts Options) error {
 			return nil
 		case <-time.After(opts.ReconnectDelay):
 		}
+	}
+}
+
+func setState(opts Options, s State) {
+	if opts.OnState != nil {
+		opts.OnState(s)
 	}
 }
 
@@ -100,7 +175,8 @@ func runOnce(ctx context.Context, opts Options, log *slog.Logger, warns *logutil
 		return err
 	}
 
-	if err := protocol.WriteAuth(tconn, protocol.AuthRequest{Version: protocol.Version, Token: opts.Token}); err != nil {
+	req := protocol.AuthRequest{Version: protocol.Version, Token: opts.Token, Name: opts.Name}
+	if err := protocol.WriteAuth(tconn, req); err != nil {
 		tconn.Close()
 		return err
 	}
@@ -113,7 +189,7 @@ func runOnce(ctx context.Context, opts Options, log *slog.Logger, warns *logutil
 		tconn.Close()
 		return &AuthError{Message: msg}
 	}
-	if err := tconn.SetDeadline(time.Time{}); err != nil { // clear deadline
+	if err := tconn.SetDeadline(time.Time{}); err != nil {
 		tconn.Close()
 		return err
 	}
@@ -127,10 +203,19 @@ func runOnce(ctx context.Context, opts Options, log *slog.Logger, warns *logutil
 	}
 	defer sess.Close()
 
-	log.Info("connected to server", "server", opts.ServerAddr, "local", opts.LocalAddr)
-
+	control, err := sess.Open()
+	if err != nil {
+		return fmt.Errorf("open control stream: %w", err)
+	}
+	if err := protocol.WriteControlHeader(control); err != nil {
+		control.Close()
+		return err
+	}
+	cw := &controlWriter{w: control}
 	done := make(chan struct{})
 	defer close(done)
+	defer control.Close()
+
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -138,6 +223,15 @@ func runOnce(ctx context.Context, opts Options, log *slog.Logger, warns *logutil
 		case <-done:
 		}
 	}()
+	go readControl(control, cw, opts, done)
+	go sendCommands(cw, opts, ctx, done)
+
+	name := opts.Name
+	if name == "" {
+		name = "client"
+	}
+	log.Info("connected to server", "server", opts.ServerAddr, "local", opts.LocalAddr, "name", name)
+	setState(opts, StateConnected)
 
 	for {
 		stream, err := sess.Accept()
@@ -145,6 +239,60 @@ func runOnce(ctx context.Context, opts Options, log *slog.Logger, warns *logutil
 			return err
 		}
 		go serveStream(stream, opts, log, warns)
+	}
+}
+
+func readControl(control net.Conn, cw *controlWriter, opts Options, done <-chan struct{}) {
+	r := bufio.NewReader(control)
+	claimed := make(map[string]bool)
+	for {
+		msg, err := protocol.ReadControl(r)
+		if err != nil {
+			return
+		}
+		if msg.Type != "state" {
+			continue
+		}
+		apps := make([]AppInfo, 0, len(msg.Apps))
+		for _, a := range msg.Apps {
+			apps = append(apps, AppInfo{IP: a.IP, Pending: a.Pending, Waiting: a.Waiting, BoundTo: a.BoundTo})
+			if a.Pending == 0 || a.BoundTo != "" {
+				delete(claimed, a.IP)
+			}
+		}
+		if opts.OnApps != nil {
+			opts.OnApps(apps)
+		}
+		if opts.ManualApprove {
+			continue
+		}
+		for _, a := range apps {
+			if a.Pending == 0 || a.BoundTo != "" || claimed[a.IP] {
+				continue
+			}
+			claimed[a.IP] = true
+			if err := cw.write(protocol.ControlMessage{Type: CommandApprove, ID: a.IP}); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func sendCommands(cw *controlWriter, opts Options, ctx context.Context, done <-chan struct{}) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			return
+		case cmd := <-opts.Commands:
+			if cmd.ID == "" || (cmd.Kind != CommandApprove && cmd.Kind != CommandRelease) {
+				continue
+			}
+			if err := cw.write(protocol.ControlMessage{Type: cmd.Kind, ID: cmd.ID}); err != nil {
+				return
+			}
+		}
 	}
 }
 
