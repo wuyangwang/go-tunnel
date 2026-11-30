@@ -418,7 +418,9 @@ func (a *app) connect() {
 		Logger: a.log,
 	}
 	go func() {
-		_ = client.Run(ctx, opts)
+		if err := client.Run(ctx, opts); err != nil {
+			a.showToast("连接失败：" + err.Error())
+		}
 		a.mu.Lock()
 		if a.runID == id {
 			a.cancel = nil

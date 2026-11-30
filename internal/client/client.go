@@ -26,7 +26,12 @@ import (
 	"gotunnel/internal/tunnel"
 )
 
-const dialFailedMsg = "local proxy dial failed"
+const (
+	dialFailedMsg = "local proxy dial failed"
+	// maxReconnects limits retries after a connection fails, so a bad
+	// server address or an offline VPS does not keep the client busy forever.
+	maxReconnects = 3
+)
 
 // State is the connection state reported through Options.OnState.
 type State int
@@ -107,7 +112,8 @@ func (c *controlWriter) write(msg protocol.ControlMessage) error {
 	return protocol.WriteControl(c.w, msg)
 }
 
-// Run connects and reconnects until ctx is cancelled.
+// Run connects, then retries at most maxReconnects times before giving up.
+// It also returns when ctx is cancelled.
 func Run(ctx context.Context, opts Options) error {
 	if opts.ReconnectDelay <= 0 {
 		opts.ReconnectDelay = time.Second
@@ -126,6 +132,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	warns := logutil.New(30 * time.Second)
 
+	reconnects := 0
 	for {
 		setState(opts, StateConnecting)
 		err := runOnce(ctx, opts, log, warns)
@@ -139,9 +146,15 @@ func Run(ctx context.Context, opts Options) error {
 			return err
 		}
 		setState(opts, StateDisconnected)
-		if err != nil {
-			log.Warn("connection lost, reconnecting", "err", err, "delay", opts.ReconnectDelay)
+		if reconnects >= maxReconnects {
+			if err == nil {
+				err = errors.New("connection closed")
+			}
+			return fmt.Errorf("gave up after %d reconnect attempts: %w", maxReconnects, err)
 		}
+		reconnects++
+		log.Warn("connection lost, reconnecting", "err", err, "delay", opts.ReconnectDelay,
+			"attempt", reconnects, "max", maxReconnects)
 		select {
 		case <-ctx.Done():
 			return nil

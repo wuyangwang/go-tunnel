@@ -37,7 +37,7 @@
 - `Options.Name` 作为注册名；`OnState` 回调连接状态；`OnApps` 回调 App 列表；`Commands` 接收 approve/release。
 - `ManualApprove=false`（默认、CLI）：收到 pending 列表即自动 approve。
 - `ManualApprove=true`（GUI）：只展示列表，等 UI 发命令。
-- 复用原有 TLS、mTLS、重连、Charles 转发/fail-open 逻辑。
+- 复用原有 TLS、mTLS、Charles 转发/fail-open 逻辑；断线最多重连 3 次，之后停止并报错。
 - TLS 配置选择逻辑抽到 `internal/clientcfg`，CLI 与 GUI 共用。
 
 ## 四、GUI（`cmd/client-gui`）
