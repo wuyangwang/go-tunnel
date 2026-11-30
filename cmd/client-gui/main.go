@@ -267,41 +267,21 @@ func (a *app) view(c *ui.Context) {
 		ui.Modal(c, &a.settingsOpen, func() {
 			ui.Text(c, "设置").Bold()
 			hostErr, serverPortErr, charlesErr, tokenErr := a.validateFields()
-			// Every field column has the same height and every input the
-			// same height; an empty note reserves the error line so the
-			// boxes stay aligned whether or not a field is invalid.
-			note := func(msg string) {
-				color := theme.TextMuted
-				if msg != "" {
-					color = theme.Danger
-				} else {
-					msg = " "
-				}
-				ui.Text(c, msg).TextColor(color).FontSize(12)
-			}
+			// All inputs are exactly 32 high and share one row height, so
+			// labels and inputs line up. Validation is shown as one line
+			// below the form instead of inside the rows.
 			ui.Box(c).Gap(10).Padding(14).Background(theme.Surface).
 				Border(1, theme.Border).Radius(10).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Text(c, "服务器").Width(110)
-					ui.Column(c).Grow(1).Height(54).Children(func() {
-						// Grow in a Row expands horizontally only; growing a
-						// TextInput inside a Column would stretch it vertically.
-						ui.Row(c).Height(32).Children(func() {
-							ui.TextInput(c, &a.cfg.ServerHost).Grow(1).Height(32).Label("服务器 IP 输入框")
-						})
-						note(hostErr)
+					ui.Row(c).Grow(1).Height(32).Children(func() {
+						ui.TextInput(c, &a.cfg.ServerHost).Grow(1).Height(32).Label("服务器 IP 输入框")
 					})
-					ui.Column(c).Width(70).Height(54).Children(func() {
-						ui.TextInput(c, &a.cfg.ServerPort).Width(70).Height(32).Label("服务器端口")
-						note(serverPortErr)
-					})
+					ui.TextInput(c, &a.cfg.ServerPort).Width(70).Height(32).Label("服务器端口")
 				})
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Text(c, "Charles 代理端口").Width(110)
-					ui.Column(c).Width(90).Height(54).Children(func() {
-						ui.TextInput(c, &a.cfg.CharlesPort).Width(90).Height(32).Label("Charles 代理端口值")
-						note(charlesErr)
-					})
+					ui.TextInput(c, &a.cfg.CharlesPort).Width(90).Height(32).Label("Charles 代理端口值")
 					if a.charlesUp {
 						ui.Badge(c, "就绪")
 					} else {
@@ -310,14 +290,27 @@ func (a *app) view(c *ui.Context) {
 				})
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Text(c, "Token").Width(110)
-					ui.Column(c).Grow(1).Height(54).Children(func() {
-						ui.Row(c).Height(32).Children(func() {
-							ui.TextInput(c, &a.cfg.Token).Grow(1).Height(32).Label("Token 输入框")
-						})
-						note(tokenErr)
+					ui.Row(c).Grow(1).Height(32).Children(func() {
+						ui.TextInput(c, &a.cfg.Token).Grow(1).Height(32).Label("Token 输入框")
 					})
 				})
 			})
+			var errs []string
+			if hostErr != "" {
+				errs = append(errs, "服务器 IP "+hostErr)
+			}
+			if serverPortErr != "" {
+				errs = append(errs, "服务器端口 "+serverPortErr)
+			}
+			if charlesErr != "" {
+				errs = append(errs, "Charles 代理端口 "+charlesErr)
+			}
+			if tokenErr != "" {
+				errs = append(errs, "Token "+tokenErr)
+			}
+			if len(errs) > 0 {
+				ui.Text(c, strings.Join(errs, "；")).TextColor(theme.Danger).FontSize(12)
+			}
 			ui.Row(c).Gap(8).Fill().Justify(ui.End).Children(func() {
 				if ui.Button(c, "取消").Clicked() {
 					a.settingsOpen = false

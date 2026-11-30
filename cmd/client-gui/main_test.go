@@ -49,6 +49,11 @@ func TestLayoutSnapshot(t *testing.T) {
 		t.Error("edit link did not open the settings modal")
 	}
 	var hostBox, portBox ui.Rect
+	labelBox, ok := tt.Find("服务器")
+	if !ok {
+		t.Fatal("server label not found")
+	}
+	t.Logf("label %-16s x=%6.1f y=%6.1f w=%6.1f h=%6.1f", "服务器", labelBox.X, labelBox.Y, labelBox.W, labelBox.H)
 	for _, label := range []string{"服务器 IP 输入框", "服务器端口"} {
 		r, ok := tt.Find(label)
 		if !ok {
@@ -64,6 +69,15 @@ func TestLayoutSnapshot(t *testing.T) {
 	}
 	if hostBox.Y != portBox.Y || hostBox.H != portBox.H {
 		t.Errorf("server host/port inputs not aligned: y=%v/%.1f h=%v/%.1f", hostBox.Y, portBox.Y, hostBox.H, portBox.H)
+	}
+	labelCenter := labelBox.Y + labelBox.H/2
+	inputCenter := hostBox.Y + hostBox.H/2
+	delta := labelCenter - inputCenter
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta > 1 {
+		t.Errorf("label/input not vertically centered: label=%.1f input=%.1f", labelCenter, inputCenter)
 	}
 
 	path := filepath.Join(t.TempDir(), "layout.png")
