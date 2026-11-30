@@ -9,3 +9,15 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 .gitattributes text eol=lf
+
+# Binary assets must be stored byte-for-byte. The eol=lf rule above would
+# rewrite CRLF sequences inside a PNG (including its 8-byte signature) and
+# break the icon at build time.
+*.png -text
+*.ico -text
+*.icns -text
+*.jpg -text
+*.jpeg -text
+*.webp -text
+*.zip -text
+*.exe -text

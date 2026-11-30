@@ -85,22 +85,17 @@ jobs:
           DIST=dist
           mkdir -p "$DIST"
 
-          # Raw standalone binaries per platform, both server and client.
-          # Targets: linux/amd64 + windows/amd64 (no macOS, no arm64).
-          for target in "linux amd64" "windows amd64 .exe"; do
-            set -- $target
-            goos=$1; goarch=$2; ext=${3:-}
-            CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch \
-              go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-server_${VERSION}_${goos}_${goarch}${ext}" ./cmd/server
-            CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch \
-              go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${VERSION}_${goos}_${goarch}${ext}" ./cmd/client
-            if [ "$goos" = "windows" ]; then
-              go tool mygo build -platform windows/amd64 -o "$DIST/.gui" ./cmd/client-gui
-              cp "$DIST/.gui/windows-amd64/GoTunnel.exe" "$DIST/gotunnel-client-gui_${VERSION}_${goos}_${goarch}${ext}"
-              cp "$DIST/.gui/windows-amd64/gotunnel-setup-${APP_VERSION}-amd64.exe" "$DIST/gotunnel-setup_${VERSION}_windows_amd64.exe"
-              rm -rf "$DIST/.gui"
-            fi
-          done
+          # The two CLIs ship for Linux only (no macOS, no Windows, no arm64).
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-server_${VERSION}_linux_amd64" ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${VERSION}_linux_amd64" ./cmd/client
+
+          # The GUI ships for Windows only: standalone exe plus NSIS installer.
+          go tool mygo build -platform windows/amd64 -o "$DIST/.gui" ./cmd/client-gui
+          cp "$DIST/.gui/windows-amd64/GoTunnel.exe" "$DIST/gotunnel-client-gui_${VERSION}_windows_amd64.exe"
+          cp "$DIST/.gui/windows-amd64/gotunnel-setup-${APP_VERSION}-amd64.exe" "$DIST/gotunnel-setup_${VERSION}_windows_amd64.exe"
+          rm -rf "$DIST/.gui"
 
           (cd "$DIST" && sha256sum gotunnel-* > SHA256SUMS)
 

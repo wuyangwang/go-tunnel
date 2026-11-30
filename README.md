@@ -111,5 +111,5 @@ GUI 的设置里显示版本，启动时三者都会打一条带版本的日志�
 ## CI / Release
 
 push 到 `master` 自动跑 CI（vet / gofmt / test / race），通过后自动发布一个 Release，
-包含带版本号的独立二进制（server/client 的 linux-amd64 + windows-amd64、Windows GUI client）
+包含带版本号的独立二进制（server/client 仅 linux-amd64、GUI client 仅 windows-amd64）
 和 GUI 的 NSIS 安装包，以及 `SHA256SUMS`；不内嵌密钥。
