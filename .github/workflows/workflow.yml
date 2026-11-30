@@ -85,21 +85,21 @@ jobs:
           DIST=dist
           mkdir -p "$DIST"
 
-          # The two CLIs ship for Linux only (no macOS, no Windows, no arm64).
+          # Server ships for Linux; the client CLI ships for Windows.
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-server_${VERSION}_linux_amd64" ./cmd/server
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${VERSION}_linux_amd64" ./cmd/client
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o "$DIST/gotunnel-client_${VERSION}_windows_amd64.exe" ./cmd/client
 
           # The GUI ships for Windows only: standalone exe plus NSIS installer.
           # mygo resolves a relative -o against the app directory (cmd/client-gui),
           # not the workflow cwd, so give it an absolute path.
           go tool mygo build -platform windows/amd64 -o "$(pwd)/$DIST/.gui" ./cmd/client-gui
-          cp "$DIST/.gui/windows-amd64/GoTunnel.exe" "$DIST/gotunnel-client-gui_${VERSION}_windows_amd64.exe"
+          cp "$DIST/.gui/windows-amd64/GoTunnel.exe" "$DIST/gotunnel_${VERSION}_windows_amd64.exe"
           cp "$DIST/.gui/windows-amd64/gotunnel-setup-${APP_VERSION}-amd64.exe" "$DIST/gotunnel-setup_${VERSION}_windows_amd64.exe"
           rm -rf "$DIST/.gui"
 
-          (cd "$DIST" && sha256sum gotunnel-* > SHA256SUMS)
+          (cd "$DIST" && sha256sum gotunnel* > SHA256SUMS)
 
       - name: Publish GitHub Release
         shell: bash
@@ -111,4 +111,4 @@ jobs:
             --target "${GITHUB_SHA}" \
             --title "$VERSION" \
             --generate-notes \
-            dist/gotunnel-* dist/SHA256SUMS
+            dist/gotunnel* dist/SHA256SUMS

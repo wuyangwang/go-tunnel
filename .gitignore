@@ -20,3 +20,4 @@ ca-key.pem
 .mygo/
 *.test
 *.out
+cmd/client-gui/dist/

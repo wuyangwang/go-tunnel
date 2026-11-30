@@ -22,7 +22,7 @@
 
 **方式 A：GUI（推荐，Windows）**
 
-运行 `gotunnel-client-gui_windows_amd64.exe`。窗口里填服务器 IP/端口、Charles 代理端口、Token，
+运行 `gotunnel_<版本>_windows_amd64.exe`（或安装包 `gotunnel-setup_<版本>_windows_amd64.exe`）。窗口里填服务器 IP/端口、Charles 代理端口、Token，
 点中间的大圆按钮连接；连接后按钮显示 `MM:SS` 计时，再点断开。
 
 - 服务器 IP 默认空（必填）、服务器端口默认 4567、Charles 代理端口默认 8890；Token 必须填写，配置保存在 `~/.gotunnel/client-gui.json`。
