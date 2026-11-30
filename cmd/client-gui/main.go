@@ -603,7 +603,7 @@ func main() {
 		})
 		tray, err := mygo.NewTray(mygo.TrayOptions{
 			Icon:    trayIcon(),
-			ToolTip: "GoTunnel（左键恢复窗口，右键菜单）",
+			ToolTip: "GoTunnel",
 			// Windows shows this menu on right-click; left-click still
 			// reaches OnClick below.
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
