@@ -48,13 +48,22 @@ func TestLayoutSnapshot(t *testing.T) {
 	if !tt.HasText("设置") {
 		t.Error("edit link did not open the settings modal")
 	}
-	for _, label := range []string{"服务器地址", "服务器端口"} {
+	var hostBox, portBox ui.Rect
+	for _, label := range []string{"服务器 IP 输入框", "服务器端口"} {
 		r, ok := tt.Find(label)
 		if !ok {
 			t.Errorf("field %q not found", label)
 			continue
 		}
 		t.Logf("field %-16s x=%6.1f y=%6.1f w=%6.1f h=%6.1f", label, r.X, r.Y, r.W, r.H)
+		if label == "服务器 IP 输入框" {
+			hostBox = r
+		} else {
+			portBox = r
+		}
+	}
+	if hostBox.Y != portBox.Y || hostBox.H != portBox.H {
+		t.Errorf("server host/port inputs not aligned: y=%v/%.1f h=%v/%.1f", hostBox.Y, portBox.Y, hostBox.H, portBox.H)
 	}
 
 	path := filepath.Join(t.TempDir(), "layout.png")

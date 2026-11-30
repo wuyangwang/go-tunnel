@@ -284,7 +284,11 @@ func (a *app) view(c *ui.Context) {
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Text(c, "服务器").Width(110)
 					ui.Column(c).Grow(1).Height(54).Children(func() {
-						ui.TextInput(c, &a.cfg.ServerHost).Grow(1).Height(32).Label("服务器地址")
+						// Grow in a Row expands horizontally only; growing a
+						// TextInput inside a Column would stretch it vertically.
+						ui.Row(c).Height(32).Children(func() {
+							ui.TextInput(c, &a.cfg.ServerHost).Grow(1).Height(32).Label("服务器 IP 输入框")
+						})
 						note(hostErr)
 					})
 					ui.Column(c).Width(70).Height(54).Children(func() {
@@ -307,7 +311,9 @@ func (a *app) view(c *ui.Context) {
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Text(c, "Token").Width(110)
 					ui.Column(c).Grow(1).Height(54).Children(func() {
-						ui.TextInput(c, &a.cfg.Token).Grow(1).Height(32).Label("Token 值")
+						ui.Row(c).Height(32).Children(func() {
+							ui.TextInput(c, &a.cfg.Token).Grow(1).Height(32).Label("Token 输入框")
+						})
 						note(tokenErr)
 					})
 				})
