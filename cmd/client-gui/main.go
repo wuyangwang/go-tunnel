@@ -206,11 +206,6 @@ func (a *app) view(c *ui.Context) {
 				}).Clicked() {
 					a.toggle()
 				}
-				if ui.ButtonBase(c).Padding(4, 8).Children(func() {
-					ui.Text(c, "退出").TextColor(theme.TextMuted)
-				}).Clicked() {
-					mygo.App.Quit()
-				}
 			})
 		})
 
@@ -608,14 +603,20 @@ func main() {
 		})
 		tray, err := mygo.NewTray(mygo.TrayOptions{
 			Icon:    trayIcon(),
-			ToolTip: "GoTunnel（点击恢复窗口）",
+			ToolTip: "GoTunnel（左键恢复窗口，右键菜单）",
+			// Windows shows this menu on right-click; left-click still
+			// reaches OnClick below.
+			Menu: mygo.NewMenu([]*mygo.MenuItem{
+				{Label: "显示窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.win.Show() }},
+				{Label: "断开 / 连接", Click: func(*mygo.MenuItem, *mygo.Window) { a.toggle() }},
+				mygo.Separator(),
+				{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+			}),
 		})
 		if err != nil {
 			a.log.Error("tray init failed", "err", err)
 		} else {
 			a.tray = tray
-			// No tray menu: OnClick restores the window. Double-click works
-			// too because each click calls this handler.
 			tray.OnClick(func() { a.win.Show() })
 		}
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quit() })
