@@ -18,6 +18,7 @@ import (
 	"gotunnel/internal/daemon"
 	"gotunnel/internal/protocol"
 	"gotunnel/internal/tlsutil"
+	"gotunnel/internal/version"
 )
 
 const certDir = "certs"
@@ -65,12 +66,19 @@ func main() {
 		serverName     = flag.String("server-name", "", "expected server name for TLS hostname verification (default: verify chain only)")
 		reconnectDelay = flag.Duration("reconnect-delay", time.Second, "delay between reconnect attempts")
 		dialTimeout    = flag.Duration("dial-timeout", 5*time.Second, "dial timeout for server and local proxy")
+		showVersion    = flag.Bool("version", false, "print version and exit")
 	)
 	if len(os.Args) > 1 && daemon.IsCommand(os.Args[1]) {
 		runDaemon("gotunnel-client", os.Args[1], os.Args[2:])
 		return
 	}
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("gotunnel-client %s\n", version.Version)
+		return
+	}
+	log.Info("gotunnel-client starting", "version", version.Version)
 
 	if *serverAddr == "" {
 		fmt.Fprintln(os.Stderr, "gotunnel-client: -server is required (e.g. -server YOUR_VPS_IP:4567)")

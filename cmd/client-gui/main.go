@@ -26,6 +26,7 @@ import (
 	"gotunnel/internal/clientcfg"
 	"gotunnel/internal/guilog"
 	"gotunnel/internal/tlsutil"
+	"gotunnel/internal/version"
 )
 
 //go:embed resources/icon.png
@@ -265,7 +266,10 @@ func (a *app) view(c *ui.Context) {
 		})
 
 		ui.Modal(c, &a.settingsOpen, func() {
-			ui.Text(c, "设置").Bold()
+			ui.Row(c).Gap(8).Children(func() {
+				ui.Text(c, "设置").Bold()
+				ui.Text(c, "版本 "+version.Version).TextColor(theme.TextMuted).Grow(1)
+			})
 			hostErr, serverPortErr, charlesErr, tokenErr := a.validateFields()
 			// All inputs are exactly 32 high and share one row height, so
 			// labels and inputs line up. Validation is shown as one line
@@ -582,6 +586,12 @@ var a = &app{
 func main() {
 	a.log = slog.New(a.buf)
 	a.charlesAddr = net.JoinHostPort("127.0.0.1", a.cfg.CharlesPort)
+
+	if len(os.Args) > 1 && os.Args[1] == "-version" {
+		fmt.Printf("gotunnel-client-gui %s\n", version.Version)
+		return
+	}
+	a.log.Info("gotunnel client gui starting", "version", version.Version)
 
 	if !singleInstance() {
 		return

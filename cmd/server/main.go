@@ -16,6 +16,7 @@ import (
 	"gotunnel/internal/protocol"
 	"gotunnel/internal/server"
 	"gotunnel/internal/tlsutil"
+	"gotunnel/internal/version"
 )
 
 const certDir = "certs"
@@ -35,15 +36,16 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	var (
-		listen     = flag.String("listen", "", "listen address (overrides -port)")
-		port       = flag.Int("port", protocol.DefaultServerPort, "listen port")
-		cert       = flag.String("cert", certDir+"/"+tlsutil.ServerCertFile, "server certificate PEM")
-		key        = flag.String("key", certDir+"/"+tlsutil.ServerKeyFile, "server private key PEM")
-		ca         = flag.String("ca", certDir+"/"+tlsutil.CAFile, "CA PEM used to verify client certificates")
-		token      = flag.String("token", os.Getenv("GOTUNNEL_TOKEN"), "shared token (env GOTUNNEL_TOKEN); required from clients, and when no certificate files are given it also derives mutual-TLS certificates in memory")
-		maxStreams = flag.Int("max-streams", server.DefaultMaxStreams, "max concurrent proxied connections per client session")
-		initCerts  = flag.String("init-certs", "", "generate CA + server/client certificates into this directory and exit")
-		san        = flag.String("san", "", "extra comma-separated SANs (DNS names or IPs) for generated server certificate")
+		listen      = flag.String("listen", "", "listen address (overrides -port)")
+		port        = flag.Int("port", protocol.DefaultServerPort, "listen port")
+		cert        = flag.String("cert", certDir+"/"+tlsutil.ServerCertFile, "server certificate PEM")
+		key         = flag.String("key", certDir+"/"+tlsutil.ServerKeyFile, "server private key PEM")
+		ca          = flag.String("ca", certDir+"/"+tlsutil.CAFile, "CA PEM used to verify client certificates")
+		token       = flag.String("token", os.Getenv("GOTUNNEL_TOKEN"), "shared token (env GOTUNNEL_TOKEN); required from clients, and when no certificate files are given it also derives mutual-TLS certificates in memory")
+		maxStreams  = flag.Int("max-streams", server.DefaultMaxStreams, "max concurrent proxied connections per client session")
+		initCerts   = flag.String("init-certs", "", "generate CA + server/client certificates into this directory and exit")
+		san         = flag.String("san", "", "extra comma-separated SANs (DNS names or IPs) for generated server certificate")
+		showVersion = flag.Bool("version", false, "print version and exit")
 	)
 	if len(os.Args) > 1 && daemon.IsCommand(os.Args[1]) {
 		runDaemon("gotunnel-server", os.Args[1], os.Args[2:])
@@ -51,6 +53,11 @@ func main() {
 	}
 	flag.Parse()
 
+	if *showVersion {
+		fmt.Printf("gotunnel-server %s\n", version.Version)
+		return
+	}
+	log.Info("gotunnel-server starting", "version", version.Version)
 	if *initCerts != "" {
 		if err := generateCerts(*initCerts, *san); err != nil {
 			log.Error("certificate generation failed", "err", err)

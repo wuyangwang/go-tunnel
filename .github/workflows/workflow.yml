@@ -77,9 +77,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="v0.0.${GITHUB_RUN_NUMBER}"
+          # One version for server, CLI, GUI, installer and the release tag.
+          APP_VERSION=$(sed -n 's/.*Version = "\([^"]*\)".*/\1/p' internal/version/version.go)
+          VERSION="v${APP_VERSION}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          APP_VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' cmd/client-gui/mygo.json)
+          python3 -c "import json, pathlib; p = pathlib.Path('cmd/client-gui/mygo.json'); d = json.loads(p.read_text()); d['version'] = '$APP_VERSION'; p.write_text(json.dumps(d, indent=2) + '\n')"
           DIST=dist
           mkdir -p "$DIST"
 

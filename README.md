@@ -105,6 +105,9 @@ GUI 用 `mygo build` 打包（配置在 `cmd/client-gui/mygo.json`，图标在
 产出在 `out/windows-amd64/`：应用 exe 与 NSIS 安装包。Linux 上构建 Windows 安装包需要先装
 `nsis`（Windows 上 mygo 会自动下载 NSIS）。
 
+版本号统一定义在 `internal/version/version.go`；`-version` 可查看 server / CLI 版本，
+GUI 的设置里显示版本，启动时三者都会打一条带版本的日志。CI 用同一版本号生成 Release tag。
+
 ## CI / Release
 
 push 到 `master` 自动跑 CI（vet / gofmt / test / race），通过后自动发布一个 Release，
