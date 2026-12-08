@@ -17,11 +17,8 @@ import (
 	"gotunnel/internal/clientcfg"
 	"gotunnel/internal/daemon"
 	"gotunnel/internal/protocol"
-	"gotunnel/internal/tlsutil"
 	"gotunnel/internal/version"
 )
-
-const certDir = "certs"
 
 func runDaemon(name, cmd string, args []string) {
 	m, err := daemon.New(name)
@@ -32,16 +29,6 @@ func runDaemon(name, cmd string, args []string) {
 		fmt.Fprintln(os.Stderr, name+":", err)
 		os.Exit(1)
 	}
-}
-
-func certFlagsSet() bool {
-	set := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "cert" || f.Name == "key" || f.Name == "ca" {
-			set = true
-		}
-	})
-	return set
 }
 
 func randomName() string {
@@ -59,10 +46,7 @@ func main() {
 		serverAddr     = flag.String("server", "", "VPS address host:port (required)")
 		port           = flag.Int("port", protocol.DefaultClientPort, "local proxy port to forward to (Charles)")
 		local          = flag.String("local", "", "local proxy address to forward to (overrides -port; default 127.0.0.1:<port>)")
-		cert           = flag.String("cert", certDir+"/"+tlsutil.ClientCertFile, "client certificate PEM")
-		key            = flag.String("key", certDir+"/"+tlsutil.ClientKeyFile, "client private key PEM")
-		ca             = flag.String("ca", certDir+"/"+tlsutil.CAFile, "CA PEM used to verify the server certificate")
-		token          = flag.String("token", os.Getenv("GOTUNNEL_TOKEN"), "shared token matching the server (env GOTUNNEL_TOKEN); when no certificate files are given it also derives mutual-TLS certificates in memory")
+		token          = flag.String("token", os.Getenv("GOTUNNEL_TOKEN"), "shared token matching the server (env GOTUNNEL_TOKEN); derives the mutual-TLS certificates in memory")
 		serverName     = flag.String("server-name", "", "expected server name for TLS hostname verification (default: verify chain only)")
 		reconnectDelay = flag.Duration("reconnect-delay", time.Second, "delay between reconnect attempts")
 		dialTimeout    = flag.Duration("dial-timeout", 5*time.Second, "dial timeout for server and local proxy")
@@ -91,20 +75,14 @@ func main() {
 		localAddr = fmt.Sprintf("127.0.0.1:%d", *port)
 	}
 
-	tlsConfig, source, err := clientcfg.LoadTLSConfig(clientcfg.Options{
-		Cert:          *cert,
-		Key:           *key,
-		CA:            *ca,
-		ServerName:    *serverName,
-		Token:         *token,
-		ExplicitCerts: certFlagsSet(),
-	})
+	if *token == "" {
+		log.Error("a token is required", "hint", "pass -token or set GOTUNNEL_TOKEN")
+		os.Exit(1)
+	}
+	tlsConfig, err := clientcfg.LoadTLSConfig(*token, *serverName)
 	if err != nil {
 		log.Error("load TLS config", "err", err)
 		os.Exit(1)
-	}
-	if source != "certificate files" {
-		log.Info("using TLS config", "source", source)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

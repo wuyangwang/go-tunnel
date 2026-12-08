@@ -25,7 +25,6 @@ import (
 	"gotunnel/internal/client"
 	"gotunnel/internal/clientcfg"
 	"gotunnel/internal/guilog"
-	"gotunnel/internal/tlsutil"
 	"gotunnel/internal/version"
 )
 
@@ -382,18 +381,10 @@ func (a *app) connect() {
 	addr := net.JoinHostPort(cfg.ServerHost, cfg.ServerPort)
 	local := net.JoinHostPort("127.0.0.1", cfg.CharlesPort)
 
-	tlsConfig, source, err := clientcfg.LoadTLSConfig(clientcfg.Options{
-		Cert:  clientcfg.CertDir + "/" + tlsutil.ClientCertFile,
-		Key:   clientcfg.CertDir + "/" + tlsutil.ClientKeyFile,
-		CA:    clientcfg.CertDir + "/" + tlsutil.CAFile,
-		Token: cfg.Token,
-	})
+	tlsConfig, err := clientcfg.LoadTLSConfig(cfg.Token, "")
 	if err != nil {
 		a.showToast("TLS 配置失败: " + err.Error())
 		return
-	}
-	if source != "certificate files" {
-		a.log.Info("using TLS config", "source", source)
 	}
 	cfg.save()
 

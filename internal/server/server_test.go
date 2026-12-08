@@ -48,18 +48,7 @@ func startEcho(t *testing.T) net.Listener {
 }
 
 func TestEndToEnd(t *testing.T) {
-	dir := t.TempDir()
-	if err := tlsutil.Generate(dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cTLS, err := tlsutil.LoadClientConfig(dir+"/client.pem", dir+"/client-key.pem", dir+"/ca.pem", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sTLS, cTLS := testTokenTLS(t)
 
 	echo := startEcho(t)
 	defer echo.Close()
@@ -172,14 +161,7 @@ func roundTrip(serverAddr string, payload []byte) error {
 }
 
 func TestProxyFallbackWithoutClient(t *testing.T) {
-	dir := t.TempDir()
-	if err := tlsutil.Generate(dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sTLS, _ := testTokenTLS(t)
 
 	// A local target standing in for the public internet.
 	target, err := net.Listen("tcp", "127.0.0.1:0")
@@ -241,18 +223,7 @@ func TestProxyFallbackWithoutClient(t *testing.T) {
 }
 
 func TestMaxStreamsPerSession(t *testing.T) {
-	dir := t.TempDir()
-	if err := tlsutil.Generate(dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cTLS, err := tlsutil.LoadClientConfig(dir+"/client.pem", dir+"/client-key.pem", dir+"/ca.pem", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sTLS, cTLS := testTokenTLS(t)
 
 	echo := startEcho(t)
 	defer echo.Close()
@@ -323,14 +294,7 @@ func TestMaxStreamsPerSession(t *testing.T) {
 }
 
 func TestProxyDroppedWithoutClientSession(t *testing.T) {
-	dir := t.TempDir()
-	if err := tlsutil.Generate(dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sTLS, _ := testTokenTLS(t)
 	srv := server.New(server.Options{ListenAddr: "127.0.0.1:0", TLSConfig: sTLS, Logger: discardLogger()})
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
@@ -357,18 +321,7 @@ func TestProxyDroppedWithoutClientSession(t *testing.T) {
 }
 
 func TestTokenRequired(t *testing.T) {
-	dir := t.TempDir()
-	if err := tlsutil.Generate(dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cTLS, err := tlsutil.LoadClientConfig(dir+"/client.pem", dir+"/client-key.pem", dir+"/ca.pem", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sTLS, cTLS := testTokenTLS(t)
 
 	echo := startEcho(t)
 	defer echo.Close()
@@ -388,7 +341,7 @@ func TestTokenRequired(t *testing.T) {
 	go func() { _ = srv.Serve(ctx) }()
 
 	// Client without the token must be rejected and stop (no reconnect loop).
-	err = client.Run(ctx, client.Options{
+	err := client.Run(ctx, client.Options{
 		ServerAddr: srv.Addr().String(),
 		LocalAddr:  echo.Addr().String(),
 		TLSConfig:  cTLS,
@@ -400,17 +353,14 @@ func TestTokenRequired(t *testing.T) {
 	}
 }
 
-func testTLS(t *testing.T) (*tls.Config, *tls.Config) {
+func testTokenTLS(t *testing.T) (*tls.Config, *tls.Config) {
 	t.Helper()
-	dir := t.TempDir()
-	if err := tlsutil.Generate(dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	sTLS, err := tlsutil.LoadServerConfig(dir+"/server.pem", dir+"/server-key.pem", dir+"/ca.pem")
+	const token = "s3cret"
+	sTLS, err := tlsutil.TokenServerConfig(token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cTLS, err := tlsutil.LoadClientConfig(dir+"/client.pem", dir+"/client-key.pem", dir+"/ca.pem", "")
+	cTLS, err := tlsutil.TokenClientConfig(token, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +393,7 @@ func waitForNames(t *testing.T, srv *server.Server, names ...string) {
 }
 
 func TestMultipleClientsCoexist(t *testing.T) {
-	sTLS, cTLS := testTLS(t)
+	sTLS, cTLS := testTokenTLS(t)
 	echo := startEcho(t)
 	defer echo.Close()
 
@@ -477,7 +427,7 @@ func TestMultipleClientsCoexist(t *testing.T) {
 }
 
 func TestDuplicateClientNameRejected(t *testing.T) {
-	sTLS, cTLS := testTLS(t)
+	sTLS, cTLS := testTokenTLS(t)
 	echo := startEcho(t)
 	defer echo.Close()
 
@@ -512,7 +462,7 @@ func TestDuplicateClientNameRejected(t *testing.T) {
 }
 
 func TestMaxClientsLimit(t *testing.T) {
-	sTLS, cTLS := testTLS(t)
+	sTLS, cTLS := testTokenTLS(t)
 	echo := startEcho(t)
 	defer echo.Close()
 
@@ -547,7 +497,7 @@ func TestMaxClientsLimit(t *testing.T) {
 }
 
 func TestManualApprovalAndAppHeader(t *testing.T) {
-	sTLS, cTLS := testTLS(t)
+	sTLS, cTLS := testTokenTLS(t)
 	echo := startEcho(t)
 	defer echo.Close()
 

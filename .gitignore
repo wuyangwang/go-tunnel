@@ -5,14 +5,6 @@
 *.exe
 /dist/
 
-# generated TLS material (never commit private keys)
-/certs/
-ca-key.pem
-*-key.pem
-!*-key.pem.example
-# build-time embedded certs (local self-contained builds only)
-/internal/tlsutil/embedded/*.pem
-
 # built artifacts
 /bin/
 /out/

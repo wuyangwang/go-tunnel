@@ -4,59 +4,16 @@ import (
 	"crypto/tls"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
-func TestPEMConstructors(t *testing.T) {
-	dir := t.TempDir()
-	if err := Generate(dir, nil); err != nil {
-		t.Fatal(err)
+func TestTokenRequired(t *testing.T) {
+	if _, err := TokenServerConfig(""); err == nil {
+		t.Fatal("expected server config to require a token")
 	}
-
-	read := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-
-	caPEM := read(CAFile)
-
-	serverTLS, err := ServerConfigFromPEM(read(ServerCertFile), read(ServerKeyFile), caPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if serverTLS.ClientAuth.String() != "RequireAndVerifyClientCert" {
-		t.Fatalf("client auth not required: %v", serverTLS.ClientAuth)
-	}
-
-	clientTLS, err := ClientConfigFromPEM(read(ClientCertFile), read(ClientKeyFile), caPEM, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(clientTLS.Certificates) != 1 || clientTLS.RootCAs == nil {
-		t.Fatal("client config incomplete")
-	}
-
-	if _, err := ServerConfigFromPEM([]byte("junk"), []byte("junk"), caPEM); err == nil {
-		t.Fatal("expected error for bad keypair")
-	}
-	if _, err := ClientConfigFromPEM(read(ClientCertFile), read(ClientKeyFile), []byte("nope"), ""); err == nil {
-		t.Fatal("expected error for bad CA")
-	}
-}
-
-func TestEmbeddedAbsentByDefault(t *testing.T) {
-	// In a normal checkout no PEMs are committed in embedded/.
-	if _, _, _, ok := EmbeddedServerCerts(); ok {
-		t.Skip("embedded server certs present in this build")
-	}
-	if _, _, _, ok := EmbeddedClientCerts(); ok {
-		t.Skip("embedded client certs present in this build")
+	if _, err := TokenClientConfig("", ""); err == nil {
+		t.Fatal("expected client config to require a token")
 	}
 }
 
@@ -109,7 +66,7 @@ func TestTokenDerivedTLS(t *testing.T) {
 		t.Fatalf("echo got %q", buf)
 	}
 
-	// Wrong token: server cannot verify client cert; handshake/IO fails.
+	// Wrong token: the two sides derive different CAs, so the handshake fails.
 	badCfg, err := TokenClientConfig("wrong-token", "")
 	if err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@
 ./gotunnel-server -token my-secret
 ```
 
-默认监听 `0.0.0.0:4567`。`-token` 只用于 client 认证；没证书也没关系，证书从 token 在内存派生。
+默认监听 `0.0.0.0:4567`。`-token` 必填：既用于 client 认证，也在两端内存中派生同一套 mTLS 证书，无需任何证书文件。
 最多同时接受 **20 个 client**（`-max-streams` 限制每个 client 的并发连接数）。
 
 ### 2. PC 启动 client
@@ -96,7 +96,7 @@ GUI 的 PID 不走 daemon，直接运行 exe。
 ```bash
 go build ./cmd/server
 go build ./cmd/client
-go tool mygo build -platform windows/amd64 -o out ./cmd/client-gui
+go tool mygo build -platform windows/amd64 -o "$PWD/out" ./cmd/client-gui
 go test ./...
 ```
 
@@ -111,5 +111,5 @@ GUI 的设置里显示版本，启动时三者都会打一条带版本的日志�
 ## CI / Release
 
 push 到 `master` 自动跑 CI（vet / gofmt / test / race），通过后自动发布一个 Release，
-包含带版本号的独立二进制（server/client 仅 linux-amd64、GUI client 仅 windows-amd64）
-和 GUI 的 NSIS 安装包，以及 `SHA256SUMS`；不内嵌密钥。
+包含带版本号的独立二进制（server 为 linux-amd64，client CLI 与 GUI client 为 windows-amd64）
+和 GUI 的 NSIS 安装包，以及 `SHA256SUMS`；没有证书文件，也没有内嵌密钥。

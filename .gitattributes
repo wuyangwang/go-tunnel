@@ -3,7 +3,6 @@
 *.go text eol=lf
 
 # Keep these LF as well.
-*.pem text eol=lf
 *.sum text eol=lf
 *.md text eol=lf
 *.yml text eol=lf
