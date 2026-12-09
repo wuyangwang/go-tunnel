@@ -3,5 +3,8 @@
   "slug": "gotunnel",
   "identifier": "dev.gotunnel.client-gui",
   "version": "0.3.0",
-  "icon": "resources/icon.png"
+  "icon": "resources/icon.png",
+  "i18n": {
+    "source": "zh-Hans"
+  }
 }

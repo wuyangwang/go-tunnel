@@ -561,3 +561,87 @@ func TestManualApprovalAndAppHeader(t *testing.T) {
 		t.Fatalf("unexpected app state: %+v", apps)
 	}
 }
+
+type approvalLogCounter struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (h *approvalLogCounter) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *approvalLogCounter) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "app waiting for approval" {
+		h.mu.Lock()
+		h.n++
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+func (h *approvalLogCounter) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *approvalLogCounter) WithGroup(string) slog.Handler      { return h }
+
+func (h *approvalLogCounter) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.n
+}
+
+func TestWaitingForApprovalLoggedOnce(t *testing.T) {
+	sTLS, cTLS := testTokenTLS(t)
+	echo := startEcho(t)
+	defer echo.Close()
+
+	counter := &approvalLogCounter{}
+	srv := server.New(server.Options{
+		ListenAddr: "127.0.0.1:0",
+		TLSConfig:  sTLS,
+		Logger:     slog.New(counter),
+	})
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+
+	go func() {
+		_ = client.Run(ctx, client.Options{
+			ServerAddr: srv.Addr().String(), LocalAddr: echo.Addr().String(),
+			TLSConfig: cTLS, Name: "manual-pc", ManualApprove: true, Logger: discardLogger(),
+		})
+	}()
+	for deadline := time.Now().Add(5 * time.Second); !srv.HasSession(); {
+		if time.Now().After(deadline) {
+			t.Fatal("client session never became ready")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	const requests = 5
+	for i := 0; i < requests; i++ {
+		conn, err := net.Dial("tcp", srv.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		apps := srv.AppSnapshot()
+		if len(apps) == 1 && apps[0].Pending == requests {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("app queue never filled: %+v", apps)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if got := counter.count(); got != 1 {
+		t.Fatalf("logged %d waiting messages for %d requests, want 1", got, requests)
+	}
+}

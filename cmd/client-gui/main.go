@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	_ "gotunnel/cmd/client-gui/locales"
 	"gotunnel/internal/client"
 	"gotunnel/internal/clientcfg"
 	"gotunnel/internal/guilog"
@@ -219,27 +220,46 @@ func (a *app) view(c *ui.Context) {
 
 		ui.Box(c).Width(contentWidth).Gap(8).Padding(8).Background(theme.Surface).
 			Border(1, theme.Border).Radius(10).Children(func() {
+			var pending, connected []client.AppInfo
+			for _, info := range a.apps {
+				if info.BoundTo != "" {
+					connected = append(connected, info)
+				} else if info.Pending > 0 {
+					pending = append(pending, info)
+				}
+			}
 			ui.Row(c).Children(func() {
 				ui.Text(c, "App 列表").Bold()
-				ui.Text(c, fmt.Sprintf("%d 台", len(a.apps))).TextColor(theme.TextMuted).Grow(1)
+				ui.Text(c, fmt.Sprintf("待批准 %d · 已连接 %d", len(pending), len(connected))).TextColor(theme.TextMuted).Grow(1)
 			})
-			ui.Scroll(c).Height(36).Children(func() {
-				if len(a.apps) == 0 {
+			ui.Scroll(c).Height(96).Children(func() {
+				if len(pending) == 0 && len(connected) == 0 {
 					ui.Text(c, "暂无待批准的手机").TextColor(theme.TextMuted)
 				}
-				for i, info := range a.apps {
-					entry := info
-					ui.Row(c.Key(i)).Gap(8).Padding(0, 8, 0, 0).Children(func() {
-						ui.Text(c, fmt.Sprintf("%s · 等待 %ds · 排队 %d", entry.IP, entry.Waiting, entry.Pending)).Grow(1)
-						if entry.BoundTo != "" {
+				if len(pending) > 0 {
+					ui.Text(c, "待批准").TextColor(theme.TextMuted).FontSize(11)
+					for _, info := range pending {
+						entry := info
+						ui.Row(c.Key("pending-"+entry.IP)).Gap(8).Padding(0, 8, 0, 0).Children(func() {
+							ui.Text(c, fmt.Sprintf("%s · 等待 %ds · 排队 %d", entry.IP, entry.Waiting, entry.Pending)).Grow(1)
+							if ui.Button(c, "同意").Clicked() {
+								a.send(client.CommandApprove, entry.IP)
+							}
+						})
+					}
+				}
+				if len(connected) > 0 {
+					ui.Text(c, "已连接").TextColor(theme.TextMuted).FontSize(11)
+					for _, info := range connected {
+						entry := info
+						ui.Row(c.Key("connected-"+entry.IP)).Gap(8).Padding(0, 8, 0, 0).Children(func() {
+							ui.Text(c, entry.IP).Grow(1)
 							ui.Text(c, "→ "+entry.BoundTo)
 							if ui.Button(c, "释放").Clicked() {
 								a.send(client.CommandRelease, entry.IP)
 							}
-						} else if entry.Pending > 0 && ui.Button(c, "同意").Clicked() {
-							a.send(client.CommandApprove, entry.IP)
-						}
-					})
+						})
+					}
 				}
 			})
 		})

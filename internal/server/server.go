@@ -633,10 +633,14 @@ func (s *Server) handleProxyConn(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	// One line per waiting episode, not one per phone request.
+	firstPending := len(app.pending) == 0
 	app.pending = append(app.pending, conn)
 	s.mu.Unlock()
 
-	s.log.Info("app waiting for approval", "ip", ip, "remote", conn.RemoteAddr())
+	if firstPending {
+		s.log.Info("app waiting for approval", "ip", ip, "remote", conn.RemoteAddr())
+	}
 	go s.pushState()
 }
 
